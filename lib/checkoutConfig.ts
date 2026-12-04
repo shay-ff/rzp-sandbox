@@ -7,6 +7,12 @@ export interface PaymentMethodConfig {
   config: Record<string, any>;
 }
 
+export interface CustomOptionField {
+  id: string;
+  key: string;
+  value: string;
+}
+
 export interface CheckoutOptions {
   key: string;
   amount: number;
@@ -366,4 +372,101 @@ export function buildCheckoutOptions(
       },
     },
   };
+}
+
+const UNSAFE_PATH_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);
+
+export function parseCustomValue(raw: string): unknown {
+  const trimmed = raw.trim();
+  if (trimmed === "") return "";
+  if (trimmed === "true") return true;
+  if (trimmed === "false") return false;
+  if (trimmed === "null") return null;
+
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return raw;
+    }
+  }
+
+  // Treat plain numbers as numbers, but keep values with leading zeros (e.g.
+  // phone numbers like "0123456789") as strings so they are not mangled.
+  if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(trimmed)) {
+    return Number(trimmed);
+  }
+
+  return raw;
+}
+
+function setByPath(target: Record<string, unknown>, path: string, value: unknown): void {
+  const segments = path.split(".").filter(Boolean);
+  if (!segments.length) return;
+
+  let cursor: Record<string, unknown> = target;
+  for (let i = 0; i < segments.length - 1; i += 1) {
+    const segment = segments[i];
+    const nextIsIndex = /^\d+$/.test(segments[i + 1]);
+    const existing = cursor[segment];
+
+    if (Array.isArray(existing)) {
+      cursor = existing as unknown as Record<string, unknown>;
+    } else if (existing && typeof existing === "object") {
+      cursor = existing as Record<string, unknown>;
+    } else {
+      const container: Record<string, unknown> | unknown[] = nextIsIndex ? [] : {};
+      cursor[segment] = container;
+      cursor = container as Record<string, unknown>;
+    }
+  }
+
+  cursor[segments[segments.length - 1]] = value;
+}
+
+export function applyCustomOptions(
+  base: CheckoutOptions,
+  fields: CustomOptionField[]
+): CheckoutOptions {
+  const next = structuredClone(base) as unknown as Record<string, unknown>;
+
+  fields.forEach((field) => {
+    const path = field.key.trim();
+    if (!path) return;
+
+    const segments = path.split(".").filter(Boolean);
+    if (!segments.length) return;
+    if (segments.some((segment) => UNSAFE_PATH_SEGMENTS.has(segment))) return;
+
+    setByPath(next, path, parseCustomValue(field.value));
+  });
+
+  return next as unknown as CheckoutOptions;
+}
+
+function deleteByPath(target: Record<string, unknown>, path: string): void {
+  const segments = path.split(".").filter(Boolean);
+  if (!segments.length) return;
+
+  let cursor: Record<string, unknown> = target;
+  for (let i = 0; i < segments.length - 1; i += 1) {
+    const next = cursor[segments[i]];
+    if (!next || typeof next !== "object") return;
+    cursor = next as Record<string, unknown>;
+  }
+
+  delete cursor[segments[segments.length - 1]];
+}
+
+export function removeOptionPaths(base: CheckoutOptions, paths: string[]): CheckoutOptions {
+  const next = structuredClone(base) as unknown as Record<string, unknown>;
+
+  paths.forEach((path) => {
+    const segments = path.split(".").filter(Boolean);
+    if (!segments.length) return;
+    if (segments.some((segment) => UNSAFE_PATH_SEGMENTS.has(segment))) return;
+    deleteByPath(next, path);
+  });
+
+  return next as unknown as CheckoutOptions;
 }

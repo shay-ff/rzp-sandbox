@@ -1,10 +1,15 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useMemo, useState } from "react";
-import { useApp } from "@/context/AppContext";
+import { memo, useDeferredValue, useEffect, useMemo, useState } from "react";
+import {
+  useCredentialsContext,
+  useEndpointStateContext,
+  useRequestHandlerContext,
+} from "@/context/AppContext";
 import { useTheme } from "@/context/ThemeContext";
-import { endpointGroups, type Endpoint } from "@/lib/endpoint";
+import { type Endpoint } from "@/lib/endpoint";
+import { endpointsById } from "@/lib/utils/endpointMeta";
 import {
   isEndpointBodyDirty,
   getCheckoutFieldHint,
@@ -44,26 +49,14 @@ function getJsonError(text: string): string | null {
 const URL_PATTERN = /(https?:\/\/[^\s"'<>]+)/g;
 const isUrlPart = (part: string) => /^https?:\/\/[^\s"'<>]+$/.test(part);
 
-const getParameterPlaceholder = (param: string) => {
-  switch (param) {
-    case "payment_id":
-      return "pay_...";
-    case "customer_id":
-      return "cust_...";
-    case "order_id":
-      return "order_...";
-    case "from":
-    case "to":
-      return "Unix timestamp";
-    case "count":
-    case "skip":
-      return "e.g. 2";
-    default:
-      return `Enter ${param.replace(/_/g, " ")}`;
-  }
-};
+const LINKIFY_LIMIT = 50_000;
+const PREVIEW_LIMIT = 100_000;
 
-function LinkifiedText({ text }: { text: string }) {
+const LinkifiedText = memo(function LinkifiedText({ text }: { text: string }) {
+  if (text.length > LINKIFY_LIMIT) {
+    return <>{text}</>;
+  }
+
   return (
     <>
       {text.split(URL_PATTERN).map((part, index) =>
@@ -83,7 +76,26 @@ function LinkifiedText({ text }: { text: string }) {
       )}
     </>
   );
-}
+});
+
+const getParameterPlaceholder = (param: string) => {
+  switch (param) {
+    case "payment_id":
+      return "pay_...";
+    case "customer_id":
+      return "cust_...";
+    case "order_id":
+      return "order_...";
+    case "from":
+    case "to":
+      return "Unix timestamp";
+    case "count":
+    case "skip":
+      return "e.g. 2";
+    default:
+      return `Enter ${param.replace(/_/g, " ")}`;
+  }
+};
 
 interface EndpointCardProps {
   endpoint: Endpoint;
@@ -95,7 +107,9 @@ interface EndpointCardProps {
 }
 
 export function EndpointCard({ endpoint, index, numbered, expanded, onToggle, onNextStep }: EndpointCardProps) {
-  const { credentials, endpointState, handler } = useApp();
+  const credentials = useCredentialsContext();
+  const endpointState = useEndpointStateContext();
+  const handler = useRequestHandlerContext();
   const { mode } = useTheme();
   const {
     bodyValues,
@@ -124,8 +138,38 @@ export function EndpointCard({ endpoint, index, numbered, expanded, onToggle, on
   const isGet = ep.method === "GET";
   const [expandedPanel, setExpandedPanel] = useState<"request" | "response" | null>(null);
   const bodyText = bodyValues[ep.id] || "";
-  const bodyError = useMemo(() => getJsonError(bodyText), [bodyText]);
-  const bodyRows = Math.max(6, Math.min(14, bodyText.split("\n").length + 1));
+  const deferredBodyText = useDeferredValue(bodyText);
+  const bodyError = useMemo(
+    () => (expanded ? getJsonError(deferredBodyText) : null),
+    [deferredBodyText, expanded]
+  );
+  const bodyRows = useMemo(
+    () => Math.max(6, Math.min(14, bodyText.split("\n").length + 1)),
+    [bodyText]
+  );
+  const bodyDirty = useMemo(
+    () => (expanded ? isEndpointBodyDirty(ep, bodyValues, selectedVariants) : false),
+    [expanded, ep, bodyValues, selectedVariants]
+  );
+
+  const response = responses[ep.id];
+  const previewText = useMemo(
+    () => response?.previewText ?? (response ? getResponsePreviewText(response) : ""),
+    [response]
+  );
+  const displayPreview = useMemo(
+    () => (previewText.length > PREVIEW_LIMIT ? previewText.slice(0, PREVIEW_LIMIT) : previewText),
+    [previewText]
+  );
+  const previewTruncated = previewText.length > PREVIEW_LIMIT;
+  const rawCopyText = useMemo(
+    () => response?.rawText ?? (response ? getResponseRawCopyText(response) : ""),
+    [response]
+  );
+  const summaryCopyText = useMemo(
+    () => response?.summaryText ?? (response ? getResponseSummaryText(response) : ""),
+    [response]
+  );
 
   useEffect(() => {
     if (!expandedPanel) return;
@@ -150,21 +194,19 @@ export function EndpointCard({ endpoint, index, numbered, expanded, onToggle, on
     clearResponse(ep.id);
   };
 
-  const canRetry = Boolean(responses[ep.id]?.error) && !loading[ep.id] && credentials.credsSaved;
+  const canRetry = Boolean(response?.error) && !loading[ep.id] && credentials.credsSaved;
   const nextStep = ep.nextStep;
-  const nextEndpoint = nextStep
-    ? endpointGroups.flatMap((group) => group.endpoints).find((item) => item.id === nextStep.endpointId)
-    : undefined;
+  const nextEndpoint = nextStep?.endpointId ? endpointsById[nextStep.endpointId] : undefined;
   const nextResponseValue = nextStep && (
-    responses[ep.id]?.data?.[nextStep.responseField] ??
-    responses[ep.id]?.[nextStep.responseField]
+    response?.data?.[nextStep.responseField] ??
+    response?.[nextStep.responseField]
   );
   const canContinue = Boolean(
     nextStep &&
     (nextEndpoint || nextStep?.target === "route") &&
     nextResponseValue &&
-    responses[ep.id]?.status >= 200 &&
-    responses[ep.id]?.status < 300 &&
+    response?.status >= 200 &&
+    response?.status < 300 &&
     !loading[ep.id]
   );
 
@@ -424,7 +466,7 @@ export function EndpointCard({ endpoint, index, numbered, expanded, onToggle, on
 
             {(ep.defaultBody || (ep.method === "POST" && !ep.hideBody)) && (
               <div>
-                {isEndpointBodyDirty(ep, bodyValues, selectedVariants) && (
+                {bodyDirty && (
                   <div className="mb-1.5 inline-flex rounded-full border border-amber/30 bg-amber-bg px-2 py-0.5 text-[10px] font-semibold text-amber">
                     modified from default
                   </div>
@@ -432,7 +474,7 @@ export function EndpointCard({ endpoint, index, numbered, expanded, onToggle, on
                 <div className={`overflow-hidden rounded-md border ${
                   bodyError
                     ? "border-error"
-                    : isEndpointBodyDirty(ep, bodyValues, selectedVariants)
+                    : bodyDirty
                       ? "border-amber/40"
                       : "border-border"
                 }`}>
@@ -508,28 +550,28 @@ export function EndpointCard({ endpoint, index, numbered, expanded, onToggle, on
                 : "min-h-0 p-4 sm:p-5 lg:overflow-y-auto"}>
                 <div className="mb-4 flex items-center justify-between border-b border-border pb-2">
                   <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-text-high">Response</span>
-                  {!responses[ep.id] && <span className="text-[10px] text-text-low">Send a request to see the response</span>}
+                  {!response && <span className="text-[10px] text-text-low">Send a request to see the response</span>}
                 </div>
-                {!responses[ep.id] && (
+                {!response && (
                   <div className="flex min-h-48 items-center justify-center rounded-xl border border-dashed border-border bg-bg/40 p-6 text-center text-xs text-text-low">
                     Your API response will appear here.
                   </div>
                 )}
-                {responses[ep.id] && (
+                {response && (
                   <div className={`transition-opacity ${loading[ep.id] ? "opacity-50" : ""}`}>
                     <div className="mb-3 flex flex-wrap items-center gap-2 sm:gap-3">
-                      {responses[ep.id].status && (
+                      {response.status && (
                         <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                          responses[ep.id].status < 300 ? "bg-success-bg text-success" :
-                          responses[ep.id].status < 500 ? "bg-amber-bg text-amber" : "bg-error-bg text-error"
+                          response.status < 300 ? "bg-success-bg text-success" :
+                          response.status < 500 ? "bg-amber-bg text-amber" : "bg-error-bg text-error"
                         }`}>
-                          {responses[ep.id].status}
+                          {response.status}
                         </span>
                       )}
-                      {responses[ep.id].clientLatencyMs != null && (
-                        <span className="text-[10px] text-text-low">{responses[ep.id].clientLatencyMs} ms</span>
+                      {response.clientLatencyMs != null && (
+                        <span className="text-[10px] text-text-low">{response.clientLatencyMs} ms</span>
                       )}
-                      {responses[ep.id].error && <span className="text-[10px] text-error">{responses[ep.id].error}</span>}
+                      {response.error && <span className="text-[10px] text-error">{response.error}</span>}
                       <button
                         onClick={() => setExpandedPanel("response")}
                         className="ml-auto text-[10px] font-semibold text-text-medium hover:text-text-high"
@@ -543,23 +585,28 @@ export function EndpointCard({ endpoint, index, numbered, expanded, onToggle, on
                         Clear
                       </button>
                     </div>
-                    {responses[ep.id].contentType && (
-                      <p className="mb-2 text-[10px] text-text-medium">{responses[ep.id].contentType}</p>
+                    {response.contentType && (
+                      <p className="mb-2 text-[10px] text-text-medium">{response.contentType}</p>
                     )}
-                    {responses[ep.id].isJson === false && (
+                    {response.isJson === false && (
                       <div className="mb-3 flex gap-3">
                         <button onClick={() => setResponseViewMode((p) => ({ ...p, [ep.id]: "raw" }))} className="text-[10px] text-primary">raw</button>
                         <button onClick={() => setResponseViewMode((p) => ({ ...p, [ep.id]: "json" }))} className="text-[10px] text-text-medium hover:text-text-high">json wrapper</button>
                       </div>
                     )}
                     <pre className="min-h-64 rounded-xl border border-border bg-bg p-4 text-[11px] leading-relaxed text-text-medium overflow-auto whitespace-pre-wrap">
-                      <LinkifiedText text={getResponsePreviewText(responses[ep.id])} />
+                      <LinkifiedText text={displayPreview} />
                     </pre>
+                    {previewTruncated && (
+                      <p className="mt-1 text-[10px] text-text-low">
+                        Preview truncated. Use Copy JSON to get the full response.
+                      </p>
+                    )}
                     <div className="mt-3 flex flex-wrap gap-2">
-                      <button onClick={() => copyToClipboard(getResponseRawCopyText(responses[ep.id]), `json-${ep.id}`)} className="rounded-md border border-border bg-surface px-3 py-2 text-[10px] font-semibold text-text-high hover:bg-surface-hover">
+                      <button onClick={() => copyToClipboard(rawCopyText, `json-${ep.id}`)} className="rounded-md border border-border bg-surface px-3 py-2 text-[10px] font-semibold text-text-high hover:bg-surface-hover">
                         Copy JSON
                       </button>
-                      <button onClick={() => copyToClipboard(getResponseSummaryText(responses[ep.id]), `summary-${ep.id}`)} className="rounded-md border border-border bg-surface px-3 py-2 text-[10px] font-semibold text-text-high hover:bg-surface-hover">
+                      <button onClick={() => copyToClipboard(summaryCopyText, `summary-${ep.id}`)} className="rounded-md border border-border bg-surface px-3 py-2 text-[10px] font-semibold text-text-high hover:bg-surface-hover">
                         Copy summary
                       </button>
                       {canContinue && (
@@ -621,9 +668,16 @@ export function EndpointCard({ endpoint, index, numbered, expanded, onToggle, on
                   options={MODAL_EDITOR_OPTIONS}
                 />
               ) : (
-                <pre className="h-full overflow-auto bg-bg p-4 text-xs leading-relaxed text-text-medium whitespace-pre-wrap">
-                  <LinkifiedText text={getResponsePreviewText(responses[ep.id])} />
-                </pre>
+                <div className="flex h-full flex-col">
+                  <pre className="min-h-0 flex-1 overflow-auto bg-bg p-4 text-xs leading-relaxed text-text-medium whitespace-pre-wrap">
+                    <LinkifiedText text={displayPreview} />
+                  </pre>
+                  {previewTruncated && (
+                    <p className="border-t border-border px-4 py-2 text-[10px] text-text-low">
+                      Preview truncated. Use Copy JSON to get the full response.
+                    </p>
+                  )}
+                </div>
               )}
             </div>
           </div>

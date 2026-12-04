@@ -4,16 +4,18 @@ import { useState, useCallback } from "react";
 import type { Endpoint } from "@/lib/endpoint";
 import type { RequestHistoryEntry } from "@/lib/history";
 import {
-  safeJsonStringify,
-  truncateText,
   createHistoryId,
   getResponseSummaryText,
   getResponsePreviewText,
+  getResponseRawCopyText,
+  truncateText,
   shellEscape,
   resolveUrl,
 } from "@/lib/utils/helpers";
 import { endpointMetaById } from "@/lib/utils/endpointMeta";
 import { loadRazorpay } from "@/lib/utils/loadRazorpay";
+
+const HISTORY_TEXT_LIMIT = 8_000;
 
 export function useRequestHandler(
   keyId: string,
@@ -89,17 +91,28 @@ export function useRequestHandler(
 
         const data = await res.json();
         const clientLatencyMs = Math.round(performance.now() - requestStartedTime);
+        const responsePreview = getResponsePreviewText(data);
+        const responseSummary = getResponseSummaryText(data);
+        const responseRaw = getResponseRawCopyText(data);
         setResponses((p) => ({
           ...p,
-          [ep.id]: data && typeof data === "object" ? { ...data, clientLatencyMs } : data,
+          [ep.id]: data && typeof data === "object"
+            ? {
+                ...data,
+                clientLatencyMs,
+                previewText: responsePreview,
+                summaryText: responseSummary,
+                rawText: responseRaw,
+              }
+            : data,
         }));
         setLoading((p) => ({ ...p, [ep.id]: false }));
         if (data && data.isJson === false) {
           setResponseViewMode((p) => ({ ...p, [ep.id]: "raw" }));
         }
 
-        const responsePreview = getResponsePreviewText(data);
         const completedAt = new Date().toISOString();
+        const historyPreview = truncateText(responsePreview, HISTORY_TEXT_LIMIT);
         const historyEntry: RequestHistoryEntry = {
           id: createHistoryId(),
           endpointId: ep.id,
@@ -108,9 +121,12 @@ export function useRequestHandler(
           method: ep.method,
           url,
           requestBody: requestBodyText.trim() || null,
-          responseSummary: getResponseSummaryText(data),
-          responsePreview: truncateText(responsePreview, 1800),
-          responseTruncated: responsePreview.length > 1800,
+          requestHeaders: requestHeaders,
+          responseSummary,
+          responsePreview: historyPreview,
+          responseBody: historyPreview,
+          responseContentType: data?.contentType,
+          responseTruncated: responsePreview.length > HISTORY_TEXT_LIMIT,
           status: res.status,
           timestamp: requestStartedAt,
           completedAt,
@@ -121,7 +137,15 @@ export function useRequestHandler(
         void saveRequestHistory(historyEntry);
       } catch (error) {
         const message = error instanceof Error ? error.message : "Request failed";
-        setResponses((p) => ({ ...p, [ep.id]: { error: message } }));
+        setResponses((p) => ({
+          ...p,
+          [ep.id]: {
+            error: message,
+            previewText: message,
+            summaryText: `Error: ${message}`,
+            rawText: message,
+          },
+        }));
         setLoading((p) => ({ ...p, [ep.id]: false }));
         const errorUrl = resolveUrl(urlValues[ep.id] || ep.url || "", urlParamValues[ep.id] || {});
         const completedAt = new Date().toISOString();
@@ -133,8 +157,10 @@ export function useRequestHandler(
           method: ep.method,
           url: errorUrl,
           requestBody: requestBodyText.trim() || null,
+          requestHeaders,
           responseSummary: `Error: ${message}`,
           responsePreview: message,
+          responseBody: message,
           responseTruncated: false,
           status: null,
           timestamp: requestStartedAt,

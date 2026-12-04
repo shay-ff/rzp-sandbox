@@ -1,38 +1,90 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
-import type { RequestHistoryEntry } from "@/lib/history";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { HISTORY_STORAGE_KEY, type RequestHistoryEntry } from "@/lib/history";
 
 export function useHistory() {
   const [requestHistory, setRequestHistory] = useState<RequestHistoryEntry[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const hasHydratedRef = useRef(false);
 
   useEffect(() => {
-    fetch("/api/session/history")
-      .then((r) => r.json())
-      .then((data) => {
-        if (Array.isArray(data.history)) setRequestHistory(data.history);
-      })
-      .catch(() => {});
+    let cancelled = false;
+
+    const loadHistory = async () => {
+      try {
+        const stored = window.localStorage.getItem(HISTORY_STORAGE_KEY);
+        const parsed = stored ? JSON.parse(stored) : [];
+        if (Array.isArray(parsed) && parsed.length) {
+          if (!cancelled) setRequestHistory(parsed);
+          return;
+        }
+      } catch {
+        // Fall through to the session API when local storage is unavailable.
+      }
+
+      try {
+        const response = await fetch("/api/session/history");
+        const data = await response.json();
+        if (!cancelled && Array.isArray(data.history) && data.history.length) {
+          setRequestHistory(data.history);
+        }
+      } catch {
+        // History loading is best-effort.
+      }
+    };
+
+    loadHistory();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  const saveRequestHistory = useCallback(async (entry: RequestHistoryEntry) => {
+  useEffect(() => {
+    if (!hasHydratedRef.current) {
+      hasHydratedRef.current = true;
+      return;
+    }
+
     try {
-      const response = await fetch("/api/session/history", {
+      if (requestHistory.length) {
+        window.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(requestHistory));
+      } else {
+        window.localStorage.removeItem(HISTORY_STORAGE_KEY);
+      }
+    } catch {
+      // Persistence is best-effort; in-memory history still works.
+    }
+  }, [requestHistory]);
+
+  const saveRequestHistory = useCallback(async (entry: RequestHistoryEntry) => {
+    setRequestHistory((current) => [...current, entry].slice(-20));
+    try {
+      const sessionEntry: RequestHistoryEntry = {
+        ...entry,
+        requestBody: null,
+        requestHeaders: {},
+        responsePreview: entry.responseSummary,
+        responseBody: entry.responseSummary,
+      };
+      await fetch("/api/session/history", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(entry),
+        body: JSON.stringify(sessionEntry),
       });
-      if (!response.ok) return;
-      const data = await response.json();
-      if (Array.isArray(data.history)) setRequestHistory(data.history);
     } catch {
       // History persistence is best-effort and must not block the request UI.
     }
   }, []);
 
   const clearRequestHistory = useCallback(async () => {
-    await fetch("/api/session/history", { method: "DELETE" });
+    window.localStorage.removeItem(HISTORY_STORAGE_KEY);
+    try {
+      await fetch("/api/session/history", { method: "DELETE" });
+    } catch {
+      // The local history has already been cleared.
+    }
     setRequestHistory([]);
   }, []);
 

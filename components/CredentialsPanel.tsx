@@ -1,6 +1,6 @@
 "use client";
 
-import { useApp } from "@/context/AppContext";
+import { useCredentialsContext } from "@/context/AppContext";
 import { useEffect, useState } from "react";
 
 interface CredentialsPanelProps {
@@ -8,9 +8,9 @@ interface CredentialsPanelProps {
 }
 
 export function CredentialsPanel({ onKeyIdChange }: CredentialsPanelProps) {
-  const { credentials } = useApp();
-  const [copyStatus, setCopyStatus] = useState("");
+  const credentials = useCredentialsContext();
   const [editingSecret, setEditingSecret] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "error">("idle");
 
   useEffect(() => {
     if (onKeyIdChange) onKeyIdChange(credentials.keyId);
@@ -21,11 +21,13 @@ export function CredentialsPanel({ onKeyIdChange }: CredentialsPanelProps) {
       const response = await fetch("/api/session/credentials", { method: "POST" });
       if (!response.ok) throw new Error("Credentials are not available");
       const data = await response.json();
+      if (!data.credentials) throw new Error("Credentials are not available");
       await navigator.clipboard.writeText(data.credentials);
       setCopyStatus("copied");
-      setTimeout(() => setCopyStatus(""), 2000);
+      setTimeout(() => setCopyStatus("idle"), 2000);
     } catch {
       setCopyStatus("error");
+      setTimeout(() => setCopyStatus("idle"), 2000);
     }
   };
 
@@ -57,7 +59,11 @@ export function CredentialsPanel({ onKeyIdChange }: CredentialsPanelProps) {
         <input
           type="checkbox"
           checked={credentials.showSecret}
-          onChange={(e) => credentials.setShowSecret(e.target.checked)}
+          onChange={async (e) => {
+            const checked = e.target.checked;
+            credentials.setShowSecret(checked);
+            if (checked) await credentials.revealStoredSecret();
+          }}
           className="accent-primary"
         />
         Show secret
@@ -65,13 +71,14 @@ export function CredentialsPanel({ onKeyIdChange }: CredentialsPanelProps) {
       <div className="grid grid-cols-2 gap-2">
         <button
           onClick={credentials.saveCredentials}
+          disabled={credentials.saving}
           className={`w-full py-1.5 rounded-md text-xs font-semibold tracking-wide transition-all ${
             credentials.credsSaved
               ? "bg-success-bg border border-success/30 text-success"
               : "bg-primary-bg border border-primary/30 text-primary hover:bg-primary/20"
           }`}
         >
-          {credentials.credsSaved ? "✓ saved" : "save"}
+          {credentials.saving ? "saving…" : credentials.credsSaved ? "✓ saved" : "save"}
         </button>
         <button
           onClick={credentials.clearCredentials}
@@ -87,11 +94,7 @@ export function CredentialsPanel({ onKeyIdChange }: CredentialsPanelProps) {
           title="Copy the saved credentials"
           className="w-full py-1.5 rounded-md text-xs font-semibold tracking-wide transition-all bg-surface border border-border text-text-high hover:bg-surface-hover"
         >
-          {copyStatus === "copied"
-            ? "copied"
-            : copyStatus === "error"
-              ? "copy failed"
-              : "copy credentials"}
+          {copyStatus === "copied" ? "copied" : copyStatus === "error" ? "copy failed" : "copy credentials"}
         </button>
       )}
     </div>

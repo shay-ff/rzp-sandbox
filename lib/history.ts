@@ -6,8 +6,11 @@ export interface RequestHistoryEntry {
   method: string;
   url: string;
   requestBody: string | null;
+  requestHeaders: Record<string, string>;
   responseSummary: string;
   responsePreview: string;
+  responseBody: string;
+  responseContentType?: string;
   responseTruncated: boolean;
   status: number | null;
   timestamp: string;
@@ -17,5 +20,4 @@ export interface RequestHistoryEntry {
 }
 
 export const HISTORY_MAX_ITEMS = 20;
-export const HISTORY_RESPONSE_PREVIEW_LIMIT = 500;
-export const HISTORY_RESPONSE_SUMMARY_LIMIT = 160;
+export const HISTORY_STORAGE_KEY = "rzp-tool-history";

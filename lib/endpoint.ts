@@ -153,7 +153,7 @@ export const endpointGroups: EndpointGroup[] = [
                 id: "create_refund",
                 label: "Create Refund",
                 method: "POST",
-                url: "https://api.razorpay.com/v1/payments/:payment_id/refunds",
+                url: "https://api.razorpay.com/v1/payments/:payment_id/refund",
                 params: ["payment_id"],
                 variants: [
                     { label: "Normal Refund", key: "normal" },

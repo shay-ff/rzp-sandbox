@@ -4,6 +4,7 @@ import { useState, useCallback, useRef } from "react";
 import {
   type PaymentMethodConfig,
   type CheckoutOptions,
+  type CustomOptionField,
   PAYMENT_METHODS,
   BANK_ISSUERS,
   CARD_NETWORKS,
@@ -13,6 +14,8 @@ import {
   DEFAULT_CHECKOUT_OPTIONS,
   generateCheckoutCode,
   buildCheckoutOptions,
+  applyCustomOptions,
+  removeOptionPaths,
 } from "@/lib/checkoutConfig";
 import { CheckoutCodePreview } from "./CheckoutCodePreview";
 import { loadRazorpay } from "@/lib/utils/loadRazorpay";
@@ -22,12 +25,33 @@ interface DragState {
   draggedOverId: string | null;
 }
 
+function FieldHeader({ label, onRemove }: { label: string; onRemove: () => void }) {
+  return (
+    <div className="mb-1.5 flex items-center justify-between gap-2">
+      <label className="text-[10px] text-text-medium tracking-widest uppercase">
+        {label}
+      </label>
+      <button
+        type="button"
+        onClick={onRemove}
+        title={`Remove ${label}`}
+        className="rounded px-1 text-sm leading-none text-text-low transition-colors hover:text-error"
+      >
+        ×
+      </button>
+    </div>
+  );
+}
+
 export function CheckoutBuilder({ initialOrderId = "" }: { initialOrderId?: string }) {
   const [options, setOptions] = useState<CheckoutOptions>(() => ({
     ...DEFAULT_CHECKOUT_OPTIONS,
     order_id: initialOrderId,
   }));
   const [methods, setMethods] = useState<PaymentMethodConfig[]>(PAYMENT_METHODS);
+  const [customFields, setCustomFields] = useState<CustomOptionField[]>([]);
+  const [removedFields, setRemovedFields] = useState<Record<string, boolean>>({});
+  const customFieldIdRef = useRef(0);
   const [dragState, setDragState] = useState<DragState>({ draggedId: null, draggedOverId: null });
   const [showTestModal, setShowTestModal] = useState(false);
   const [testResult, setTestResult] = useState<string>("");
@@ -53,6 +77,37 @@ export function CheckoutBuilder({ initialOrderId = "" }: { initialOrderId?: stri
       theme: { color },
     }));
   }, []);
+
+  const addCustomField = useCallback(() => {
+    customFieldIdRef.current += 1;
+    const id = `field-${customFieldIdRef.current}`;
+    setCustomFields((prev) => [...prev, { id, key: "", value: "" }]);
+  }, []);
+
+  const updateCustomField = useCallback((id: string, patch: Partial<CustomOptionField>) => {
+    setCustomFields((prev) =>
+      prev.map((field) => (field.id === id ? { ...field, ...patch } : field))
+    );
+  }, []);
+
+  const removeCustomField = useCallback((id: string) => {
+    setCustomFields((prev) => prev.filter((field) => field.id !== id));
+  }, []);
+
+  const removeField = useCallback((path: string) => {
+    setRemovedFields((prev) => ({ ...prev, [path]: true }));
+  }, []);
+
+  const restoreFields = useCallback(() => {
+    setRemovedFields({});
+  }, []);
+
+  const isFieldRemoved = useCallback(
+    (path: string) => Boolean(removedFields[path]),
+    [removedFields]
+  );
+
+  const removedPaths = Object.keys(removedFields).filter((path) => removedFields[path]);
 
   const toggleMethod = useCallback((id: string) => {
     setMethods((prev) =>
@@ -123,7 +178,10 @@ export function CheckoutBuilder({ initialOrderId = "" }: { initialOrderId?: stri
     updateMethodConfig("paylater", { providers: updated });
   }, [methods, updateMethodConfig]);
 
-  const generatedOptions = buildCheckoutOptions(options, methods);
+  const generatedOptions = applyCustomOptions(
+    removeOptionPaths(buildCheckoutOptions(options, methods), removedPaths),
+    customFields
+  );
   const code = generateCheckoutCode(generatedOptions);
 
   const copyCode = async () => {
@@ -184,147 +242,218 @@ export function CheckoutBuilder({ initialOrderId = "" }: { initialOrderId?: stri
     <div className="space-y-8">
       {/* Basic Fields */}
       <section className="rounded-lg border border-border bg-surface p-5">
-        <h2 className="text-xs font-semibold text-text-high tracking-widest uppercase mb-4">
-          Checkout Configuration
-        </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="text-[10px] text-text-medium tracking-widest uppercase block mb-1.5">
-              Key ID
-            </label>
-            <input
-              value={options.key}
-              onChange={(e) => updateOption("key", e.target.value)}
-              placeholder="rzp_test_... or rzp_live_..."
-              className="w-full bg-bg border border-border rounded-md px-3 py-2 text-xs text-text-high placeholder-text-low outline-none focus:border-primary transition-colors font-mono"
-            />
-            <p className="text-[10px] text-text-low mt-1">No credentials required. Just paste your key.</p>
-          </div>
-          <div>
-            <label className="text-[10px] text-text-medium tracking-widest uppercase block mb-1.5">
-              Order ID
-            </label>
-            <input
-              value={options.order_id || ""}
-              onChange={(e) => updateOption("order_id", e.target.value)}
-              placeholder="order_... (optional)"
-              className="w-full bg-bg border border-border rounded-md px-3 py-2 text-xs text-text-high placeholder-text-low outline-none focus:border-primary transition-colors font-mono"
-            />
-            <p className="text-[10px] text-text-low mt-1">Optional. Checkout can run without an order_id (amount-only mode).</p>
-          </div>
-          <div>
-            <label className="text-[10px] text-text-medium tracking-widest uppercase block mb-1.5">
-              Amount (in paise)
-            </label>
-            <input
-              type="number"
-              value={options.amount}
-              onChange={(e) => updateOption("amount", Number(e.target.value))}
-              className="w-full bg-bg border border-border rounded-md px-3 py-2 text-xs text-text-high placeholder-text-low outline-none focus:border-primary transition-colors"
-            />
-          </div>
-          <div>
-            <label className="text-[10px] text-text-medium tracking-widest uppercase block mb-1.5">
-              Currency
-            </label>
-            <select
-              value={CURRENCY_PRESETS.includes(options.currency) ? options.currency : "custom"}
-              onChange={(e) => {
-                if (e.target.value === "custom") {
-                  updateOption("currency", "");
-                } else {
-                  updateOption("currency", e.target.value);
-                }
-              }}
-              className="w-full bg-bg border border-border rounded-md px-3 py-2 text-xs text-text-high outline-none focus:border-primary transition-colors"
+        <div className="mb-4 flex items-center justify-between gap-3">
+          <h2 className="text-xs font-semibold text-text-high tracking-widest uppercase">
+            Checkout Configuration
+          </h2>
+          {removedPaths.length > 0 && (
+            <button
+              onClick={restoreFields}
+              className="rounded-md border border-border bg-bg px-2.5 py-1 text-[10px] font-semibold text-text-medium transition-colors hover:text-text-high"
             >
-              {CURRENCY_PRESETS.map((code) => (
-                <option key={code} value={code}>
-                  {code}
-                </option>
-              ))}
-              <option value="custom">Custom...</option>
-            </select>
-            {!CURRENCY_PRESETS.includes(options.currency) && (
+              restore removed ({removedPaths.length})
+            </button>
+          )}
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {!isFieldRemoved("key") && (
+            <div>
+              <FieldHeader label="Key ID" onRemove={() => removeField("key")} />
               <input
-                value={options.currency}
-                onChange={(e) => updateOption("currency", e.target.value.toUpperCase())}
-                placeholder="e.g. SGD, AED, MYR"
-                maxLength={3}
-                className="mt-2 w-full bg-bg border border-border rounded-md px-3 py-2 text-xs text-text-high placeholder-text-low outline-none focus:border-primary transition-colors font-mono uppercase"
+                value={options.key}
+                onChange={(e) => updateOption("key", e.target.value)}
+                placeholder="rzp_test_... or rzp_live_..."
+                className="w-full bg-bg border border-border rounded-md px-3 py-2 text-xs text-text-high placeholder-text-low outline-none focus:border-primary transition-colors font-mono"
               />
-            )}
-          </div>
-          <div>
-            <label className="text-[10px] text-text-medium tracking-widest uppercase block mb-1.5">
-              Business Name
-            </label>
-            <input
-              value={options.name}
-              onChange={(e) => updateOption("name", e.target.value)}
-              className="w-full bg-bg border border-border rounded-md px-3 py-2 text-xs text-text-high placeholder-text-low outline-none focus:border-primary transition-colors"
-            />
-          </div>
-          <div>
-            <label className="text-[10px] text-text-medium tracking-widest uppercase block mb-1.5">
-              Description
-            </label>
-            <input
-              value={options.description}
-              onChange={(e) => updateOption("description", e.target.value)}
-              className="w-full bg-bg border border-border rounded-md px-3 py-2 text-xs text-text-high placeholder-text-low outline-none focus:border-primary transition-colors"
-            />
-          </div>
-          <div>
-            <label className="text-[10px] text-text-medium tracking-widest uppercase block mb-1.5">
-              Customer Name
-            </label>
-            <input
-              value={options.prefill.name}
-              onChange={(e) => updatePrefill("name", e.target.value)}
-              className="w-full bg-bg border border-border rounded-md px-3 py-2 text-xs text-text-high placeholder-text-low outline-none focus:border-primary transition-colors"
-            />
-          </div>
-          <div>
-            <label className="text-[10px] text-text-medium tracking-widest uppercase block mb-1.5">
-              Customer Email
-            </label>
-            <input
-              type="email"
-              value={options.prefill.email}
-              onChange={(e) => updatePrefill("email", e.target.value)}
-              className="w-full bg-bg border border-border rounded-md px-3 py-2 text-xs text-text-high placeholder-text-low outline-none focus:border-primary transition-colors"
-            />
-          </div>
-          <div>
-            <label className="text-[10px] text-text-medium tracking-widest uppercase block mb-1.5">
-              Customer Phone
-            </label>
-            <input
-              value={options.prefill.contact}
-              onChange={(e) => updatePrefill("contact", e.target.value)}
-              className="w-full bg-bg border border-border rounded-md px-3 py-2 text-xs text-text-high placeholder-text-low outline-none focus:border-primary transition-colors"
-            />
-          </div>
-          <div>
-            <label className="text-[10px] text-text-medium tracking-widest uppercase block mb-1.5">
-              Theme Color
-            </label>
-            <div className="flex items-center gap-2">
+              <p className="text-[10px] text-text-low mt-1">No credentials required. Just paste your key.</p>
+            </div>
+          )}
+          {!isFieldRemoved("order_id") && (
+            <div>
+              <FieldHeader label="Order ID" onRemove={() => removeField("order_id")} />
               <input
-                type="color"
-                value={options.theme.color}
-                onChange={(e) => updateTheme(e.target.value)}
-                className="h-8 w-8 rounded border border-border cursor-pointer bg-transparent"
+                value={options.order_id || ""}
+                onChange={(e) => updateOption("order_id", e.target.value)}
+                placeholder="order_... (optional)"
+                className="w-full bg-bg border border-border rounded-md px-3 py-2 text-xs text-text-high placeholder-text-low outline-none focus:border-primary transition-colors font-mono"
               />
+              <p className="text-[10px] text-text-low mt-1">Optional. Checkout can run without an order_id (amount-only mode).</p>
+            </div>
+          )}
+          {!isFieldRemoved("amount") && (
+            <div>
+              <FieldHeader label="Amount (in paise)" onRemove={() => removeField("amount")} />
               <input
-                value={options.theme.color}
-                onChange={(e) => updateTheme(e.target.value)}
-                className="flex-1 bg-bg border border-border rounded-md px-3 py-2 text-xs text-text-high font-mono outline-none focus:border-primary transition-colors"
+                type="number"
+                value={options.amount}
+                onChange={(e) => updateOption("amount", Number(e.target.value))}
+                className="w-full bg-bg border border-border rounded-md px-3 py-2 text-xs text-text-high placeholder-text-low outline-none focus:border-primary transition-colors"
               />
             </div>
-          </div>
+          )}
+          {!isFieldRemoved("currency") && (
+            <div>
+              <FieldHeader label="Currency" onRemove={() => removeField("currency")} />
+              <select
+                value={CURRENCY_PRESETS.includes(options.currency) ? options.currency : "custom"}
+                onChange={(e) => {
+                  if (e.target.value === "custom") {
+                    updateOption("currency", "");
+                  } else {
+                    updateOption("currency", e.target.value);
+                  }
+                }}
+                className="w-full bg-bg border border-border rounded-md px-3 py-2 text-xs text-text-high outline-none focus:border-primary transition-colors"
+              >
+                {CURRENCY_PRESETS.map((code) => (
+                  <option key={code} value={code}>
+                    {code}
+                  </option>
+                ))}
+                <option value="custom">Custom...</option>
+              </select>
+              {!CURRENCY_PRESETS.includes(options.currency) && (
+                <input
+                  value={options.currency}
+                  onChange={(e) => updateOption("currency", e.target.value.toUpperCase())}
+                  placeholder="e.g. SGD, AED, MYR"
+                  maxLength={3}
+                  className="mt-2 w-full bg-bg border border-border rounded-md px-3 py-2 text-xs text-text-high placeholder-text-low outline-none focus:border-primary transition-colors font-mono uppercase"
+                />
+              )}
+            </div>
+          )}
+          {!isFieldRemoved("name") && (
+            <div>
+              <FieldHeader label="Business Name" onRemove={() => removeField("name")} />
+              <input
+                value={options.name}
+                onChange={(e) => updateOption("name", e.target.value)}
+                className="w-full bg-bg border border-border rounded-md px-3 py-2 text-xs text-text-high placeholder-text-low outline-none focus:border-primary transition-colors"
+              />
+            </div>
+          )}
+          {!isFieldRemoved("description") && (
+            <div>
+              <FieldHeader label="Description" onRemove={() => removeField("description")} />
+              <input
+                value={options.description}
+                onChange={(e) => updateOption("description", e.target.value)}
+                className="w-full bg-bg border border-border rounded-md px-3 py-2 text-xs text-text-high placeholder-text-low outline-none focus:border-primary transition-colors"
+              />
+            </div>
+          )}
+          {!isFieldRemoved("prefill.name") && (
+            <div>
+              <FieldHeader label="Customer Name" onRemove={() => removeField("prefill.name")} />
+              <input
+                value={options.prefill.name}
+                onChange={(e) => updatePrefill("name", e.target.value)}
+                className="w-full bg-bg border border-border rounded-md px-3 py-2 text-xs text-text-high placeholder-text-low outline-none focus:border-primary transition-colors"
+              />
+            </div>
+          )}
+          {!isFieldRemoved("prefill.email") && (
+            <div>
+              <FieldHeader label="Customer Email" onRemove={() => removeField("prefill.email")} />
+              <input
+                type="email"
+                value={options.prefill.email}
+                onChange={(e) => updatePrefill("email", e.target.value)}
+                className="w-full bg-bg border border-border rounded-md px-3 py-2 text-xs text-text-high placeholder-text-low outline-none focus:border-primary transition-colors"
+              />
+            </div>
+          )}
+          {!isFieldRemoved("prefill.contact") && (
+            <div>
+              <FieldHeader label="Customer Phone" onRemove={() => removeField("prefill.contact")} />
+              <input
+                value={options.prefill.contact}
+                onChange={(e) => updatePrefill("contact", e.target.value)}
+                className="w-full bg-bg border border-border rounded-md px-3 py-2 text-xs text-text-high placeholder-text-low outline-none focus:border-primary transition-colors"
+              />
+            </div>
+          )}
+          {!isFieldRemoved("theme.color") && (
+            <div>
+              <FieldHeader label="Theme Color" onRemove={() => removeField("theme.color")} />
+              <div className="flex items-center gap-2">
+                <input
+                  type="color"
+                  value={options.theme.color}
+                  onChange={(e) => updateTheme(e.target.value)}
+                  className="h-8 w-8 rounded border border-border cursor-pointer bg-transparent"
+                />
+                <input
+                  value={options.theme.color}
+                  onChange={(e) => updateTheme(e.target.value)}
+                  className="flex-1 bg-bg border border-border rounded-md px-3 py-2 text-xs text-text-high font-mono outline-none focus:border-primary transition-colors"
+                />
+              </div>
+            </div>
+          )}
         </div>
+        {removedPaths.length > 0 && (
+          <p className="mt-3 text-[10px] text-text-low">
+            Removed fields are excluded from the generated code. Add them back from
+            Custom Options if you need them.
+          </p>
+        )}
+      </section>
+
+      {/* Custom Options - dynamic key:value fields */}
+      <section className="rounded-lg border border-border bg-surface p-5">
+        <div className="flex items-center justify-between mb-1">
+          <h2 className="text-xs font-semibold text-text-high tracking-widest uppercase">
+            Custom Options
+          </h2>
+          <button
+            onClick={addCustomField}
+            className="rounded-md border border-primary/30 bg-primary-bg px-3 py-1.5 text-[10px] font-semibold text-primary transition-colors hover:bg-primary/20"
+          >
+            + Add field
+          </button>
+        </div>
+        <p className="text-[10px] text-text-low mb-3">
+          Add any option to the generated code. Use dot-notation for nested fields
+          (e.g. <code className="font-mono">notes.order_ref</code>,{" "}
+          <code className="font-mono">prefill.email</code>,{" "}
+          <code className="font-mono">theme.color</code>). Values are auto-typed:
+          numbers, booleans, null, and JSON objects/arrays are detected automatically.
+        </p>
+
+        {customFields.length ? (
+          <div className="space-y-2">
+            {customFields.map((field) => (
+              <div key={field.id} className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <input
+                  value={field.key}
+                  onChange={(e) => updateCustomField(field.id, { key: e.target.value })}
+                  placeholder="key (e.g. notes.order_ref)"
+                  className="w-full flex-1 bg-bg border border-border rounded-md px-3 py-2 text-xs text-text-high placeholder-text-low outline-none focus:border-primary transition-colors font-mono"
+                />
+                <input
+                  value={field.value}
+                  onChange={(e) => updateCustomField(field.id, { value: e.target.value })}
+                  placeholder="value"
+                  className="w-full flex-1 bg-bg border border-border rounded-md px-3 py-2 text-xs text-text-high placeholder-text-low outline-none focus:border-primary transition-colors font-mono"
+                />
+                <button
+                  onClick={() => removeCustomField(field.id)}
+                  title="Remove field"
+                  className="shrink-0 rounded-md border border-error/30 bg-error-bg px-3 py-2 text-[10px] font-semibold text-error transition-colors hover:bg-error/20"
+                >
+                  remove
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="rounded-md border border-dashed border-border bg-bg px-4 py-5 text-center text-[10px] text-text-low">
+            No custom fields yet. Click “Add field” to inject your own options into the
+            generated code.
+          </div>
+        )}
       </section>
 
       {/* Payment Methods - Draggable */}

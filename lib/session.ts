@@ -17,6 +17,8 @@ export const sessionOptions: SessionOptions = {
   cookieName: "rzp-tool-session",
   cookieOptions: {
     secure: process.env.NODE_ENV === "production",
+    httpOnly: true,
+    sameSite: "lax",
     maxAge: CREDENTIALS_TTL_SECONDS,
   },
 };

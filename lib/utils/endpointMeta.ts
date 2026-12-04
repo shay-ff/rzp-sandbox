@@ -1,9 +1,20 @@
 import { endpointGroups } from "@/lib/endpoint";
+import type { Endpoint } from "@/lib/endpoint";
 
 export const endpointMetaById = endpointGroups.reduce<Record<string, { group: string }>>(
   (acc, group) => {
     group.endpoints.forEach((endpoint) => {
       acc[endpoint.id] = { group: group.group };
+    });
+    return acc;
+  },
+  {}
+);
+
+export const endpointsById = endpointGroups.reduce<Record<string, Endpoint>>(
+  (acc, group) => {
+    group.endpoints.forEach((endpoint) => {
+      acc[endpoint.id] = endpoint;
     });
     return acc;
   },

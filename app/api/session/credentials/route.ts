@@ -13,6 +13,8 @@ export async function POST() {
   }
 
   return NextResponse.json({
+    keyId: session.keyId,
+    keySecret: session.keySecret,
     credentials: `${session.keyId}:${session.keySecret}`,
   });
 }

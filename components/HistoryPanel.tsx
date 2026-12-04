@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useApp } from "@/context/AppContext";
+import { useHistoryContext } from "@/context/AppContext";
 import { HISTORY_GROUPING_OPTIONS, ENDPOINT_METHOD_FILTERS } from "@/lib/utils/constants";
 import type { HistoryGrouping, EndpointMethodFilter } from "@/lib/utils/constants";
 import type { RequestHistoryEntry } from "@/lib/history";
@@ -9,13 +9,23 @@ import { METHOD_COLORS } from "@/lib/utils/helpers";
 import { STATUS_COLOR } from "@/lib/utils/helpers";
 
 export function HistoryPanel() {
-  const { history } = useApp();
-  const { requestHistory, historyOpen, setHistoryOpen, clearRequestHistory } = history;
+  const { requestHistory, historyOpen, setHistoryOpen, clearRequestHistory } = useHistoryContext();
   const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(null);
   const [historySearch, setHistorySearch] = useState("");
   const [historyGrouping, setHistoryGrouping] = useState<HistoryGrouping>("group");
   const [historyMethodFilter, setHistoryMethodFilter] = useState<EndpointMethodFilter>("ALL");
   const [collapsedHistoryGroups, setCollapsedHistoryGroups] = useState<Record<string, boolean>>({});
+  const [copiedHistoryKey, setCopiedHistoryKey] = useState<string | null>(null);
+
+  const copyHistoryValue = async (key: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedHistoryKey(key);
+      window.setTimeout(() => setCopiedHistoryKey((current) => current === key ? null : current), 1500);
+    } catch {
+      setCopiedHistoryKey(null);
+    }
+  };
 
   useEffect(() => {
     if (!historyOpen) return;
@@ -224,6 +234,19 @@ export function HistoryPanel() {
                                       <div className="bg-bg p-4">
                                         <div className="mb-3 flex items-center gap-2">
                                           <span className="text-[10px] tracking-widest text-text-medium uppercase">Request</span>
+                                          <button
+                                            onClick={() => copyHistoryValue(
+                                              `${item.id}-request`,
+                                              [
+                                                `${item.method} ${item.url}`,
+                                                JSON.stringify(item.requestHeaders, null, 2),
+                                                item.requestBody || "",
+                                              ].filter(Boolean).join("\n\n")
+                                            )}
+                                            className="ml-auto rounded-md border border-border bg-surface px-2 py-1 text-[10px] font-semibold text-text-high hover:bg-surface-hover"
+                                          >
+                                            {copiedHistoryKey === `${item.id}-request` ? "copied" : "copy request"}
+                                          </button>
                                         </div>
                                         <div className="space-y-3 text-xs text-text-high">
                                           <div className="flex flex-wrap gap-x-4 gap-y-1 text-[10px] text-text-medium">
@@ -233,6 +256,12 @@ export function HistoryPanel() {
                                           <div>
                                             <p className="text-[10px] uppercase tracking-widest text-text-medium mb-1">URL</p>
                                             <p className="break-all font-mono text-[11px] text-text-medium">{item.url || "-"}</p>
+                                          </div>
+                                          <div>
+                                            <p className="text-[10px] uppercase tracking-widest text-text-medium mb-1">Headers</p>
+                                            <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-lg border border-border bg-bg p-3 text-[11px] leading-relaxed text-text-medium">
+                                              {JSON.stringify(item.requestHeaders || {}, null, 2)}
+                                            </pre>
                                           </div>
                                           <div>
                                             <p className="text-[10px] uppercase tracking-widest text-text-medium mb-1">Body</p>
@@ -246,11 +275,15 @@ export function HistoryPanel() {
                                       <div className="bg-bg p-4">
                                         <div className="mb-3 flex items-center gap-2">
                                           <span className="text-[10px] tracking-widest text-text-medium uppercase">Response</span>
-                                          {item.responseTruncated && (
-                                            <span className="rounded-full border border-amber/30 bg-amber-bg px-2 py-0.5 text-[10px] text-amber">
-                                              truncated
-                                            </span>
-                                          )}
+                                          <button
+                                            onClick={() => copyHistoryValue(
+                                              `${item.id}-response`,
+                                              item.responseBody || item.responsePreview || ""
+                                            )}
+                                            className="ml-auto rounded-md border border-border bg-surface px-2 py-1 text-[10px] font-semibold text-text-high hover:bg-surface-hover"
+                                          >
+                                            {copiedHistoryKey === `${item.id}-response` ? "copied" : "copy response"}
+                                          </button>
                                         </div>
                                         <div className="space-y-3 text-xs text-text-high">
                                           <div>
@@ -260,9 +293,9 @@ export function HistoryPanel() {
                                             </pre>
                                           </div>
                                           <div>
-                                            <p className="text-[10px] uppercase tracking-widest text-text-medium mb-1">Preview</p>
+                                            <p className="text-[10px] uppercase tracking-widest text-text-medium mb-1">Body</p>
                                             <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded-lg border border-border bg-bg p-3 text-[11px] leading-relaxed text-text-medium">
-                                              {item.responsePreview}
+                                              {item.responseBody || item.responsePreview}
                                             </pre>
                                           </div>
                                         </div>
