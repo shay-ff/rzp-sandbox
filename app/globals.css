@@ -25,6 +25,10 @@
 }
 
 :root {
+  color-scheme: light;
+  --scrollbar-track: #e9eee8;
+  --scrollbar-thumb: #c3ccc4;
+  --scrollbar-thumb-hover: #a9b4aa;
   --bg: #f1f2ed;
   --surface: #fafbf7;
   --surface-hover: #e9eee8;
@@ -44,6 +48,10 @@
 }
 
 .dark {
+  color-scheme: dark;
+  --scrollbar-track: #161616;
+  --scrollbar-thumb: #333333;
+  --scrollbar-thumb-hover: #474747;
   --bg: #0d0d0d;
   --surface: #1a1a1a;
   --surface-hover: #252525;
@@ -68,4 +76,31 @@ body {
   font-family: "Inter", system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--scrollbar-track);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border: 3px solid var(--scrollbar-track);
+  border-radius: 8px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}
+
+::-webkit-scrollbar-corner {
+  background: var(--scrollbar-track);
 }
